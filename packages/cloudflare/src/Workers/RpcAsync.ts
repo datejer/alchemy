@@ -2,21 +2,22 @@ import type { Rpc } from "alchemy/Rpc";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import { isRpcErrorEnvelope, isRpcStreamEnvelope } from "./Rpc.ts";
+import { isExportedHandlerMethod, type RpcMethods } from "./WorkerRuntime.ts";
 
 export type RpcAsync<Shape> = {
-  [K in keyof Shape as K extends "fetch" ? never : K]: Shape[K] extends (
+  [K in keyof RpcMethods<Shape> as K extends "fetch" ? never : K]: RpcMethods<Shape>[K] extends (
     ...args: infer A
   ) => Effect.Effect<infer T, any, any>
     ? (...args: A) => Promise<T>
-    : Shape[K] extends (...args: infer A) => Stream.Stream<any, any, any>
+    : RpcMethods<Shape>[K] extends (...args: infer A) => Stream.Stream<any, any, any>
       ? (...args: A) => Promise<ReadableStream<Uint8Array>>
-      : Shape[K] extends Effect.Effect<infer T, any, any>
+      : RpcMethods<Shape>[K] extends Effect.Effect<infer T, any, any>
         ? Promise<T>
-        : Shape[K] extends Stream.Stream<any, any, any>
+        : RpcMethods<Shape>[K] extends Stream.Stream<any, any, any>
           ? Promise<ReadableStream<Uint8Array>>
-          : Shape[K] extends (...args: infer A) => infer R
+          : RpcMethods<Shape>[K] extends (...args: infer A) => infer R
             ? (...args: A) => Promise<Awaited<R>>
-            : Promise<Shape[K]>;
+            : Promise<RpcMethods<Shape>[K]>;
 };
 
 /**
@@ -77,9 +78,10 @@ export type RpcAsync<Shape> = {
 export const toRpcAsync = <W>(stub: any): RpcAsync<Rpc.Shape<W>> & Service =>
   new Proxy(stub, {
     get: (target, prop) => {
-      // `Service` methods (fetch/connect) and any non-string keys (Symbol.dispose, etc.)
-      // pass through to the underlying Cloudflare binding unchanged.
-      if (typeof prop !== "string" || prop === "fetch" || prop === "connect") {
+      // Handler methods (`fetch`, `connect`, `scheduled`, `queue`, …) and
+      // non-string keys (Symbol.dispose, etc.) pass through to the
+      // underlying Cloudflare binding unchanged: they are not RPC methods.
+      if (typeof prop !== "string" || isExportedHandlerMethod(prop)) {
         const value = (target as any)[prop];
         return typeof value === "function" ? value.bind(target) : value;
       }
